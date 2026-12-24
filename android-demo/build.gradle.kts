@@ -1,0 +1,31 @@
+plugins {
+    id("com.android.application") version "8.5.2"
+    id("org.jetbrains.kotlin.android") version "1.9.22"
+}
+
+android {
+    namespace = "com.audiohaptics.demo"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.audiohaptics.demo"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation(files("../android-kotlin/build/outputs/aar/audio-haptics-1.0.0.aar"))
+    implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.22")
+}

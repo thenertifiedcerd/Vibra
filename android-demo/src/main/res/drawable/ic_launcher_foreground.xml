@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle haptic pulse rings -->
+    <path
+        android:pathData="M54,54m-28,0a28,28 0,1 1,56 0a28,28 0,1 1,-56 0"
+        android:strokeWidth="3"
+        android:strokeColor="#22D3EE"
+        android:strokeAlpha="0.45" />
+    <!-- Centered audio-to-haptic waveform bars -->
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M34,47h5v14h-5z" />
+    <path
+        android:fillColor="#818CF8"
+        android:pathData="M43,39h5v30h-5z" />
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M52,31h5v46h-5z" />
+    <path
+        android:fillColor="#818CF8"
+        android:pathData="M61,40h5v28h-5z" />
+    <path
+        android:fillColor="#6366F1"
+        android:pathData="M70,48h5v12h-5z" />
+</vector>

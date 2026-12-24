@@ -1,0 +1,25 @@
+# Build outputs and staging directories
+build/
+**/build/
+*.apk
+*.aar
+*.idsig
+*.dex
+*.class
+
+# Local signing keys (never commit private keystores!)
+*.keystore
+*.jks
+local.properties
+
+# Gradle & IDE
+.gradle/
+.idea/
+*.iml
+.DS_Store
+*.log
+
+# Python (for haptic_analyzer.py)
+__pycache__/
+*.py[cod]
+.venv/
