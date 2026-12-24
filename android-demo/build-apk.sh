@@ -53,8 +53,18 @@ echo "==> 4. Compiling R.java and MainActivity.kt"
 javac --release 17 -cp "$ANDROID_JAR" -d "$WORK/classes" \
   "$WORK/gen/com/audiohaptics/demo/R.java"
 
-java -cp "$GRADLE_LIB/*:$GRADLE_LIB/plugins/*" \
-  org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+run_kotlinc() {
+  if [[ -n "${KOTLINC:-}" ]]; then
+    "$KOTLINC" "$@"
+  elif command -v kotlinc >/dev/null 2>&1; then
+    kotlinc "$@"
+  else
+    java -cp "$GRADLE_LIB/*:$GRADLE_LIB/plugins/*" \
+      org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
+  fi
+}
+
+run_kotlinc \
   -cp "$ANDROID_JAR:$KOTLIN_STDLIB:$WORK/aar/classes.jar:$WORK/classes" \
   -jvm-target 17 \
   -no-stdlib \

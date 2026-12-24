@@ -50,9 +50,19 @@ mkdir -p "$CLASSES_DIR" "$AAR_DIR/META-INF/com/android/build/gradle" "$AAR_DIR/r
 
 SRC_FILES=(DspEngine.kt HapticDriver.kt AudioCapture.kt)
 
+run_kotlinc() {
+  if [[ -n "${KOTLINC:-}" ]]; then
+    "$KOTLINC" "$@"
+  elif command -v kotlinc >/dev/null 2>&1; then
+    kotlinc "$@"
+  else
+    java -cp "$GRADLE_LIB/*:$GRADLE_LIB/plugins/*" \
+      org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
+  fi
+}
+
 echo "==> Compiling Kotlin sources against $ANDROID_JAR"
-java -cp "$GRADLE_LIB/*:$GRADLE_LIB/plugins/*" \
-  org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+run_kotlinc \
   -cp "$ANDROID_JAR:$KOTLIN_STDLIB" \
   -jvm-target 17 \
   -no-stdlib \
