@@ -91,6 +91,19 @@ fun main() {
     val sr96k = 96_000f
     val chunkSize = 480 // 10 ms at 48 kHz
 
+    test("signed PCM16 normalization maps full-scale samples to the DSP range") {
+        val normalized = FloatArray(3)
+        val count = normalizeSignedPcm16(
+            shortArrayOf(Short.MIN_VALUE, 0, Short.MAX_VALUE),
+            normalized
+        )
+        assertEquals(3, count)
+        assertClose(-1f, normalized[0])
+        assertClose(0f, normalized[1])
+        assertClose(Short.MAX_VALUE / 32768f, normalized[2])
+        assertEquals(0, normalizeSignedPcm16(shortArrayOf(1), FloatArray(1), length = -1))
+    }
+
     test("BiquadFilter 4th-order low-pass isolates 60 Hz and rejects 1 kHz at 48 kHz") {
         val pass = filterRms(BiquadFilter.butterworthLowPass4(sr48k, 110f), 60f, sr48k)
         val stop = filterRms(BiquadFilter.butterworthLowPass4(sr48k, 110f), 1000f, sr48k)

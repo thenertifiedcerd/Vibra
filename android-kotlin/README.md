@@ -63,7 +63,7 @@ dependencies {
 | :--- | :--- |
 | `DspEngine.kt` | Double-precision stateful `BiquadFilter` (4th-order Butterworth low-pass `<= 110 Hz`, bandpass `180–1800 Hz`), full-band macro envelope, adaptive onset detection, and Monophonic Priority Arbiter (`CUT_SILENCE > DROP > KICK > BASSLINE > SNARE`). |
 | `HapticDriver.kt` | Hardware-aware `VibrationEffect` wrapper with `USAGE_MEDIA` routing, ERM kick-start overdrive (`255` burst), trailing brake gap, ERM cooldown gating (`125–140 ms`), optional LRA primitives (API 30+/31+), and testable `HapticBackend`. |
-| `AudioCapture.kt` | Option A (`LiveVisualizerCapture` via Android `Visualizer` API) and Option B (`HapticTimelineParser` + pre-triggered `OfflineTimelinePlayer` for `haptics.json` + Media3 `ExoPlayer`). |
+| `AudioCapture.kt` | Option A (`LiveVisualizerCapture` via Android `Visualizer` API or supplied PCM16 samples) and Option B (`HapticTimelineParser` + pre-triggered `OfflineTimelinePlayer` for `haptics.json` + Media3 `ExoPlayer`). |
 | `consumer-rules.pro` | R8/ProGuard keep rules automatically merged into consuming apps. |
 | `proguard-rules.pro` | Library-level ProGuard rules referenced by `build.gradle.kts`. |
 | `gradle.properties` | AndroidX defaults and Maven publishing coordinates. |
@@ -76,6 +76,8 @@ dependencies {
 
 ### Permissions
 - `RECORD_AUDIO` must be requested at runtime before calling `LiveVisualizerCapture.start()`.
+- If an alternate source supplies signed PCM16, call `startFromPcm(sampleRateHz)` and pass samples to `processPcm16()`. The demo uses this path for its Android 10+ MediaProjection fallback; applications must implement their own consent and foreground-service flow.
+- Playback capture requires user consent and cannot capture audio from apps that disallow capture or mark audio as protected.
 - **Offline-only apps** (using only `OfflineTimelinePlayer` + `HapticDriver`) do not need `RECORD_AUDIO` and can strip the merged permission from the app manifest:
   ```xml
   <uses-permission
@@ -95,6 +97,8 @@ capture.start()
 // On lifecycle exit:
 capture.release()
 ```
+
+If a device's global Visualizer effect is unavailable, the bundled demo asks for MediaProjection consent and supplies captured PCM16 samples to the same DSP engine. This fallback is demo-app integration, not an automatic fallback inside the AAR.
 
 ### Option B: Offline Pre-Analysis (`haptics.json` + Media3 `ExoPlayer`)
 ```kotlin

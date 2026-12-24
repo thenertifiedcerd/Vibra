@@ -25,6 +25,19 @@ fun normalizeUnsignedPcm8(src: ByteArray, dst: FloatArray): Int {
 }
 
 /**
+ * Normalizes signed 16-bit PCM samples into `-1f..1f` floats without allocating a new array.
+ *
+ * @return Number of samples written into [dst].
+ */
+fun normalizeSignedPcm16(src: ShortArray, dst: FloatArray, length: Int = src.size): Int {
+    val count = minOf(length.coerceAtLeast(0), src.size, dst.size)
+    for (i in 0 until count) {
+        dst[i] = src[i] / 32768f
+    }
+    return count
+}
+
+/**
  * Pre-analyzed haptic timeline loaded from `haptics.json` (exported by `haptic_analyzer.py`).
  */
 data class HapticTimeline(
@@ -310,11 +323,11 @@ fun interface PlaybackPositionProvider {
 }
 
 /**
- * Option A: Live system audio capture backed by Android's [Visualizer] API.
+ * Live audio DSP pipeline backed by Android's [Visualizer] API or caller-supplied PCM samples.
  *
  * Requires `RECORD_AUDIO` and `VIBRATE` permissions in `AndroidManifest.xml` (and runtime
- * permission grant for `RECORD_AUDIO`). Works with any audio app (Spotify, YouTube Music,
- * local players) without root.
+ * permission grant for `RECORD_AUDIO`). Availability and source-app capture restrictions vary
+ * by Android version and device; no root access is required.
  *
  * @param driver Target [HapticDriver] executing arbitrated events.
  * @param dspConfig DSP tuning profile (ERM/LRA mode, snare/macro/bassline toggles).
@@ -346,7 +359,7 @@ class LiveVisualizerCapture(
         private set
 
     /**
-     * Current [DspEngine] instance (initialized when [start] attaches to the [Visualizer]).
+     * Current [DspEngine] instance (initialized by [start] or [startFromPcm]).
      */
     val engine: DspEngine?
         get() = dspEngine
@@ -420,6 +433,41 @@ class LiveVisualizerCapture(
             onError?.invoke(t)
             false
         }
+    }
+
+    /**
+     * Starts the DSP pipeline for PCM supplied by an alternate source, such as
+     * `AudioPlaybackCapture` when the device does not support the global Visualizer effect.
+     */
+    fun startFromPcm(sampleRateHz: Float): Boolean {
+        require(sampleRateHz.isFinite() && sampleRateHz > 0f) {
+            "sampleRateHz must be a finite positive value"
+        }
+        if (isRunning) {
+            isPaused = false
+            return true
+        }
+        dspEngine = DspEngine(sampleRateHz, dspConfig)
+        isPaused = false
+        isRunning = true
+        return true
+    }
+
+    /**
+     * Processes signed 16-bit PCM supplied by an alternate live-audio source.
+     */
+    fun processPcm16(samples: ShortArray, length: Int = samples.size) {
+        if (isPaused || !isRunning) return
+        val sampleCount = minOf(length.coerceAtLeast(0), samples.size)
+        if (pcmBuffer.size < sampleCount) {
+            pcmBuffer = FloatArray(sampleCount)
+        }
+        val count = normalizeSignedPcm16(samples, pcmBuffer, length)
+        if (count == 0) return
+        val nowMs = SystemClock.elapsedRealtime()
+        val event = dspEngine?.processChunk(pcmBuffer, nowMs, length = count) ?: return
+        driver.trigger(event, nowMs)
+        onEvent?.invoke(event)
     }
 
     /**

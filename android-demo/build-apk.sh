@@ -49,7 +49,7 @@ echo "==> 3. Linking resources & generating R.java"
   -o "$WORK/unsigned-base.apk" \
   "$WORK/res-flat/resources.zip"
 
-echo "==> 4. Compiling R.java and MainActivity.kt"
+echo "==> 4. Compiling R.java and demo Kotlin sources"
 javac --release 17 -cp "$ANDROID_JAR" -d "$WORK/classes" \
   "$WORK/gen/com/audiohaptics/demo/R.java"
 
@@ -70,7 +70,8 @@ run_kotlinc \
   -no-stdlib \
   -module-name audio-haptics-demo \
   -d "$WORK/classes" \
-  src/main/kotlin/com/audiohaptics/demo/MainActivity.kt
+  src/main/kotlin/com/audiohaptics/demo/MainActivity.kt \
+  src/main/kotlin/com/audiohaptics/demo/PlaybackCaptureService.kt
 
 jar cf "$WORK/app-classes.jar" -C "$WORK/classes" .
 

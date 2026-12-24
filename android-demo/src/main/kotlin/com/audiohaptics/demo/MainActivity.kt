@@ -2,14 +2,20 @@ package com.audiohaptics.demo
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
@@ -46,6 +52,10 @@ class MainActivity : Activity() {
     private lateinit var driver: HapticDriver
     private var liveCapture: LiveVisualizerCapture? = null
     private var offlinePlayer: OfflineTimelinePlayer? = null
+    private var playbackCaptureService: PlaybackCaptureService? = null
+    private var playbackCaptureServiceBound = false
+    private var requestingPlaybackCapture = false
+    private var pendingProjectionResult: Pair<Int, Intent>? = null
 
     private var currentMode: MotorMode = MotorMode.ERM
     private var enableSnare: Boolean = true
@@ -76,6 +86,21 @@ class MainActivity : Activity() {
     private lateinit var demoToggleBtn: Button
     private lateinit var demoStatusText: TextView
     private lateinit var logText: TextView
+
+    private val playbackCaptureConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            playbackCaptureService = (binder as? PlaybackCaptureService.LocalBinder)?.service
+            startPlaybackCaptureWhenReady()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            playbackCaptureService = null
+            playbackCaptureServiceBound = false
+            if (isLiveActive) {
+                failPlaybackCapture("Playback-capture service disconnected")
+            }
+        }
+    }
 
     private val uiTicker = object : Runnable {
         override fun run() {
@@ -129,6 +154,13 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(uiTicker)
         liveCapture?.release()
         liveCapture = null
+        playbackCaptureService?.stopCapture()
+        playbackCaptureService = null
+        if (playbackCaptureServiceBound) {
+            unbindService(playbackCaptureConnection)
+            playbackCaptureServiceBound = false
+        }
+        stopService(Intent(this, PlaybackCaptureService::class.java))
         offlinePlayer?.release()
         offlinePlayer = null
         driver.cancel()
@@ -147,6 +179,37 @@ class MainActivity : Activity() {
             } else {
                 liveStatusText.text = "RECORD_AUDIO permission denied — use Manual Tester or Demo Loop"
             }
+        }
+    }
+
+    @Deprecated("Use the activity result API when the demo is migrated to ActivityResult contracts")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PLAYBACK_CAPTURE) return
+
+        requestingPlaybackCapture = false
+        if (resultCode != RESULT_OK || data == null) {
+            liveStatusText.text = "Playback capture permission denied — use Manual Tester or Demo Loop"
+            return
+        }
+        pendingProjectionResult = resultCode to data
+        val serviceIntent = Intent(this, PlaybackCaptureService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+            playbackCaptureServiceBound = bindService(
+                serviceIntent,
+                playbackCaptureConnection,
+                Context.BIND_AUTO_CREATE
+            )
+            if (!playbackCaptureServiceBound) {
+                failPlaybackCapture("Could not bind the playback-capture service")
+            }
+        } catch (t: Exception) {
+            failPlaybackCapture(t.message ?: "Could not start playback capture")
         }
     }
 
@@ -227,6 +290,10 @@ class MainActivity : Activity() {
             },
             onError = { err ->
                 mainHandler.post {
+                    if (requestingPlaybackCapture) {
+                        logMessage("Visualizer unavailable: ${err.message ?: err::class.java.simpleName}")
+                        return@post
+                    }
                     isLiveActive = false
                     liveToggleBtn.text = "START LIVE CAPTURE"
                     liveToggleBtn.background = roundedBg(COL_ACCENT_INDIGO, 12)
@@ -244,12 +311,79 @@ class MainActivity : Activity() {
             val rate = capture.engine?.sampleRate?.roundToInt() ?: 44100
             liveStatusText.text = "Listening to system audio mix (${rate} Hz)"
             logMessage("Live capture started @ ${rate} Hz (${currentMode.name})")
+        } else {
+            requestPlaybackCapture()
         }
     }
 
+    private fun requestPlaybackCapture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            liveStatusText.text =
+                "Visualizer unavailable; playback capture requires Android 10+ — use Demo Loop"
+            return
+        }
+        requestingPlaybackCapture = true
+        liveStatusText.text = "Visualizer unavailable — requesting playback-capture permission"
+        try {
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            startActivityForResult(
+                manager.createScreenCaptureIntent(),
+                REQ_PLAYBACK_CAPTURE
+            )
+        } catch (t: Exception) {
+            requestingPlaybackCapture = false
+            failPlaybackCapture(t.message ?: "Could not request playback capture")
+        }
+    }
+
+    private fun startPlaybackCaptureWhenReady() {
+        val result = pendingProjectionResult ?: return
+        val service = playbackCaptureService ?: return
+        val capture = liveCapture ?: run {
+            failPlaybackCapture("Live DSP pipeline is no longer available")
+            return
+        }
+        try {
+            capture.startFromPcm(PlaybackCaptureService.SAMPLE_RATE_HZ.toFloat())
+            service.startCapture(
+                resultCode = result.first,
+                resultData = result.second,
+                onSamples = { samples, count -> capture.processPcm16(samples, count) },
+                onError = { error ->
+                    mainHandler.post {
+                        failPlaybackCapture(error.message ?: "Playback capture stopped")
+                    }
+                }
+            )
+            pendingProjectionResult = null
+            isLiveActive = true
+            liveToggleBtn.text = "STOP LIVE CAPTURE"
+            liveToggleBtn.background = roundedBg(COL_DROP, 12)
+            liveStatusText.text = "Listening to capturable media audio (44,100 Hz)"
+            logMessage("Playback capture started @ 44100 Hz (${currentMode.name})")
+        } catch (t: Exception) {
+            failPlaybackCapture(t.message ?: "Could not initialize playback capture")
+        }
+    }
+
+    private fun failPlaybackCapture(message: String) {
+        stopLiveCapture()
+        liveStatusText.text = "Error: $message — use Manual Tester or Demo Loop"
+        logMessage("ERR Playback capture: $message")
+    }
+
     private fun stopLiveCapture() {
+        requestingPlaybackCapture = false
+        pendingProjectionResult = null
         liveCapture?.release()
         liveCapture = null
+        playbackCaptureService?.stopCapture()
+        playbackCaptureService = null
+        if (playbackCaptureServiceBound) {
+            unbindService(playbackCaptureConnection)
+            playbackCaptureServiceBound = false
+        }
+        stopService(Intent(this, PlaybackCaptureService::class.java))
         isLiveActive = false
         liveToggleBtn.text = "START LIVE CAPTURE"
         liveToggleBtn.background = roundedBg(COL_ACCENT_INDIGO, 12)
@@ -696,6 +830,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_RECORD_AUDIO = 1001
+        private const val REQ_PLAYBACK_CAPTURE = 1002
         private const val MAX_LOG_LINES = 8
         private const val DEMO_LOOP_MS = 4000L
 
