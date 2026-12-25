@@ -325,9 +325,9 @@ fun interface PlaybackPositionProvider {
 /**
  * Live audio DSP pipeline backed by Android's [Visualizer] API or caller-supplied PCM samples.
  *
- * Requires `RECORD_AUDIO` and `VIBRATE` permissions in `AndroidManifest.xml` (and runtime
- * permission grant for `RECORD_AUDIO`). Availability and source-app capture restrictions vary
- * by Android version and device; no root access is required.
+ * Requires `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `VIBRATE` permissions in
+ * `AndroidManifest.xml` (and runtime permission grant for `RECORD_AUDIO`). Availability and
+ * source-app capture restrictions vary by Android version and device; no root access is required.
  *
  * @param driver Target [HapticDriver] executing arbitrated events.
  * @param dspConfig DSP tuning profile (ERM/LRA mode, snare/macro/bassline toggles).
@@ -379,9 +379,24 @@ class LiveVisualizerCapture(
                 pcmBuffer = FloatArray(captureSize)
             }
 
-            val viz = Visualizer(audioSessionId).apply {
-                this.captureSize = captureSize
-                this.scalingMode = this@LiveVisualizerCapture.scalingMode
+            val viz = try {
+                Visualizer(audioSessionId)
+            } catch (e: RuntimeException) {
+                val msg = e.message.orEmpty()
+                if (audioSessionId == 0 && msg.contains("-3")) {
+                    throw RuntimeException(
+                        "Visualizer init failed (ERROR_NO_INIT / -3). Ensure MODIFY_AUDIO_SETTINGS & RECORD_AUDIO are granted, audio is playing, and note some Android 10+ OEM ROMs restrict session 0 capture.",
+                        e
+                    )
+                }
+                throw e
+            }
+
+            viz.captureSize = captureSize
+            try {
+                viz.scalingMode = scalingMode
+            } catch (_: Throwable) {
+                // Keep device default scaling mode if SCALING_MODE_AS_PLAYED is rejected.
             }
 
             // Android returns Visualizer.getSamplingRate() in milliHertz (mHz).

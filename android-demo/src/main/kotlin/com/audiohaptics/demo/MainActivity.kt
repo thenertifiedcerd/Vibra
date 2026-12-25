@@ -527,7 +527,7 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
-            text = "audio-haptics-1.0.0.aar  •  Monophonic DSP Engine"
+            text = "audio-haptics-1.0.1.aar  •  Monophonic DSP Engine"
             setTextColor(COL_TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }
@@ -764,12 +764,26 @@ class MainActivity : Activity() {
         initial: Boolean,
         onChange: (Boolean) -> Unit
     ): Switch {
+        val states = arrayOf(
+            intArrayOf(-android.R.attr.state_enabled),
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf()
+        )
+        val thumbColors = ColorStateList(
+            states,
+            intArrayOf(0xFF475569.toInt(), COL_ACCENT_CYAN, 0xFF94A3B8.toInt())
+        )
+        val trackColors = ColorStateList(
+            states,
+            intArrayOf(0xFF1E293B.toInt(), 0xFF164E63.toInt(), 0xFF334155.toInt())
+        )
         val sw = Switch(this).apply {
             text = label
             isChecked = initial
             setTextColor(COL_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            thumbTintList = ColorStateList.valueOf(COL_ACCENT_CYAN)
+            thumbTintList = thumbColors
+            trackTintList = trackColors
             layoutParams = matchWrap().apply { topMargin = dp(4) }
             setOnCheckedChangeListener { _, checked -> onChange(checked) }
         }

@@ -9,15 +9,15 @@ on:
       tag:
         description: "Existing or new release tag to attach assets to"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.1"
 
 permissions:
   contents: write
 
 env:
   KOTLIN_VERSION: "1.9.22"
-  ANDROID_COMPILE_SDK: "35"
-  ANDROID_BUILD_TOOLS: "35.0.0"
+  ANDROID_COMPILE_SDK: "36"
+  ANDROID_BUILD_TOOLS: "36.0.0"
 
 jobs:
   build-and-release:
@@ -33,7 +33,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Ensure Android SDK 35 and build-tools 35.0.0 are installed
+      - name: Ensure Android SDK 36 and build-tools 36.0.0 are installed
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"

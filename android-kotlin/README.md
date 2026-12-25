@@ -1,20 +1,20 @@
 # Audio-to-Haptics Engine — Android AAR Library
 
-Reusable Android Archive (`.aar`) implementation of the Audio-to-Haptics DSP engine (`v0.4` blueprint), supporting both **Linear Resonant Actuators (LRA)** and **Eccentric Rotating Mass (ERM)** spinner motors (`minSdk = 26`, `minCompileSdk = 33`, `compileSdk = 35`).
+Reusable Android Archive (`.aar`) implementation of the Audio-to-Haptics DSP engine (`v0.4` blueprint), supporting both **Linear Resonant Actuators (LRA)** and **Eccentric Rotating Mass (ERM)** spinner motors (`minSdk = 26`, `minCompileSdk = 33`, `compileSdk = 36`).
 
 ## Coordinates & Built Artifacts
 
 | Coordinate / File | Value |
 | :--- | :--- |
-| Maven Coordinates | `com.audiohaptics:audio-haptics:1.0.0` |
-| AAR Archive | `build/outputs/aar/audio-haptics-1.0.0.aar` |
-| Sources JAR | `build/outputs/aar/audio-haptics-1.0.0-sources.jar` |
-| Maven POM | `build/outputs/aar/audio-haptics-1.0.0.pom` |
-| SHA-256 Checksum | `build/outputs/aar/audio-haptics-1.0.0.aar.sha256` |
+| Maven Coordinates | `com.audiohaptics:audio-haptics:1.0.1` |
+| AAR Archive | `build/outputs/aar/audio-haptics-1.0.1.aar` |
+| Sources JAR | `build/outputs/aar/audio-haptics-1.0.1-sources.jar` |
+| Maven POM | `build/outputs/aar/audio-haptics-1.0.1.pom` |
+| SHA-256 Checksum | `build/outputs/aar/audio-haptics-1.0.1.aar.sha256` |
 
 ## Packaging Contents
 - `classes.jar` — Compiled `com.audiohaptics` bytecode (`jvmTarget = 17`, includes `META-INF/audio-haptics.kotlin_module`, excludes tests).
-- `AndroidManifest.xml` — Declares `VIBRATE` and `RECORD_AUDIO` permissions with `package="com.audiohaptics"`.
+- `AndroidManifest.xml` — Declares `VIBRATE`, `RECORD_AUDIO`, and `MODIFY_AUDIO_SETTINGS` permissions with `package="com.audiohaptics"`.
 - `proguard.txt` — Consumer R8/ProGuard keep rules (copied from `consumer-rules.pro`).
 - `R.txt` — Empty resource table (zero-resource library).
 - `META-INF/com/android/build/gradle/aar-metadata.properties` — AGP compatibility metadata (`minCompileSdk=33`).
@@ -25,7 +25,7 @@ Reusable Android Archive (`.aar`) implementation of the Audio-to-Haptics DSP eng
 ```bash
 ./build-aar.sh
 ```
-Uses the local Android SDK (`android-35/android.jar`), Kotlin `1.9.22` compiler, and `jar`/`python3` to regenerate the `.aar`, `-sources.jar`, `.pom`, and `.sha256` in `build/outputs/aar/`.
+Uses the local Android SDK (`android-36/android.jar`), Kotlin `1.9.22` compiler, and `jar`/`python3` to regenerate the `.aar`, `-sources.jar`, `.pom`, and `.sha256` in `build/outputs/aar/`.
 
 ### Via Gradle (Android Studio / online)
 ```bash
@@ -40,10 +40,10 @@ Edit `GROUP_ID`, `ARTIFACT_ID`, and `VERSION_NAME` in `gradle.properties` before
 ## Consuming the AAR in an Android App
 
 ### Option 1: Drop-in local `.aar`
-Copy `audio-haptics-1.0.0.aar` into your app's `app/libs/` folder and add:
+Copy `audio-haptics-1.0.1.aar` into your app's `app/libs/` folder and add:
 ```kotlin
 dependencies {
-    implementation(files("libs/audio-haptics-1.0.0.aar"))
+    implementation(files("libs/audio-haptics-1.0.1.aar"))
     // Required when consuming a raw .aar without POM metadata:
     implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.22")
 }
@@ -53,7 +53,7 @@ dependencies {
 In `settings.gradle.kts`, enable `mavenLocal()`, then add:
 ```kotlin
 dependencies {
-    implementation("com.audiohaptics:audio-haptics:1.0.0")
+    implementation("com.audiohaptics:audio-haptics:1.0.1")
 }
 ```
 

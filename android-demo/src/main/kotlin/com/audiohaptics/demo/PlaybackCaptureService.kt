@@ -28,6 +28,7 @@ class PlaybackCaptureService : Service() {
 
     private val binder = LocalBinder()
     @Volatile private var recording = false
+    @Volatile private var inForeground = false
     private var projection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
     private var captureThread: Thread? = null
@@ -48,6 +49,12 @@ class PlaybackCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureForeground()
+        return START_NOT_STICKY
+    }
+
+    private fun ensureForeground() {
+        if (inForeground) return
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Audio Haptics is capturing audio")
@@ -63,7 +70,7 @@ class PlaybackCaptureService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        return START_NOT_STICKY
+        inForeground = true
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -79,6 +86,7 @@ class PlaybackCaptureService : Service() {
             "Playback capture requires Android 10 or newer"
         }
         stopCapture()
+        ensureForeground()
         samplesCallback = onSamples
         errorCallback = onError
         try {
@@ -161,7 +169,7 @@ class PlaybackCaptureService : Service() {
     @Synchronized
     fun stopCapture() {
         recording = false
-        captureThread?.interrupt()
+        val thread = captureThread
         captureThread = null
         val recorder = audioRecord
         audioRecord = null
@@ -172,10 +180,17 @@ class PlaybackCaptureService : Service() {
                 }
             } catch (t: IllegalStateException) {
                 Log.w(TAG, "AudioRecord was already stopped", t)
-            } finally {
-                recorder.release()
             }
         }
+        thread?.interrupt()
+        if (thread != null && thread !== Thread.currentThread()) {
+            try {
+                thread.join(250L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        recorder?.release()
         projectionCallback?.let { callback ->
             projection?.unregisterCallback(callback)
         }
@@ -188,6 +203,7 @@ class PlaybackCaptureService : Service() {
 
     override fun onDestroy() {
         stopCapture()
+        inForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

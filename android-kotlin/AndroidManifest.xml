@@ -4,4 +4,6 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Required only for Option A: LiveVisualizerCapture (android.media.audiofx.Visualizer) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Required on Android to attach Visualizer(0) to the global audio output mix -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 </manifest>

@@ -2,18 +2,18 @@
 set -euo pipefail
 
 # Offline reproducible APK builder for the Audio-to-Haptics demo app.
-# Directly consumes ../android-kotlin/build/outputs/aar/audio-haptics-1.0.0.aar.
+# Directly consumes ../android-kotlin/build/outputs/aar/audio-haptics-1.0.1.aar.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
-BUILD_TOOLS="${BUILD_TOOLS:-$ANDROID_SDK/build-tools/35.0.0}"
-ANDROID_JAR="${ANDROID_JAR:-$ANDROID_SDK/platforms/android-35/android.jar}"
+BUILD_TOOLS="${BUILD_TOOLS:-$ANDROID_SDK/build-tools/36.0.0}"
+ANDROID_JAR="${ANDROID_JAR:-$ANDROID_SDK/platforms/android-36/android.jar}"
 GRADLE_LIB="${GRADLE_LIB:-/usr/share/gradle-8.8/lib}"
 KOTLIN_STDLIB="${KOTLIN_STDLIB:-$GRADLE_LIB/kotlin-stdlib-1.9.22.jar}"
 
-AAR_PATH="${AAR_PATH:-$SCRIPT_DIR/../android-kotlin/build/outputs/aar/audio-haptics-1.0.0.aar}"
+AAR_PATH="${AAR_PATH:-$SCRIPT_DIR/../android-kotlin/build/outputs/aar/audio-haptics-1.0.1.aar}"
 if [[ ! -f "$AAR_PATH" ]]; then
   echo "ERROR: AAR not found at $AAR_PATH. Run ../android-kotlin/build-aar.sh first." >&2
   exit 1
@@ -22,7 +22,7 @@ fi
 WORK="$SCRIPT_DIR/build/apk-staging"
 OUT_DIR="$SCRIPT_DIR/build/outputs/apk"
 KEYSTORE="$SCRIPT_DIR/debug.keystore"
-APK_NAME="audio-haptics-demo-1.0.0.apk"
+APK_NAME="audio-haptics-demo-1.0.1.apk"
 
 rm -rf "$WORK" "$OUT_DIR"
 mkdir -p "$WORK/aar" "$WORK/res-flat" "$WORK/gen" "$WORK/classes" "$WORK/dex" "$OUT_DIR"
@@ -44,7 +44,7 @@ echo "==> 3. Linking resources & generating R.java"
   -I "$ANDROID_JAR" \
   --manifest src/main/AndroidManifest.xml \
   --min-sdk-version 26 \
-  --target-sdk-version 35 \
+  --target-sdk-version 36 \
   --java "$WORK/gen" \
   -o "$WORK/unsigned-base.apk" \
   "$WORK/res-flat/resources.zip"

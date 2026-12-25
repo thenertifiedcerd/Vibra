@@ -1,19 +1,19 @@
 plugins {
-    id("com.android.library") version "8.5.2"
+    id("com.android.library") version "8.9.1"
     id("org.jetbrains.kotlin.android") version "1.9.22"
     id("maven-publish")
 }
 
 val groupIdProp: String = providers.gradleProperty("GROUP_ID").getOrElse("com.audiohaptics")
 val artifactIdProp: String = providers.gradleProperty("ARTIFACT_ID").getOrElse("audio-haptics")
-val versionNameProp: String = providers.gradleProperty("VERSION_NAME").getOrElse("1.0.0")
+val versionNameProp: String = providers.gradleProperty("VERSION_NAME").getOrElse("1.0.1")
 
 group = groupIdProp
 version = versionNameProp
 
 android {
     namespace = "com.audiohaptics"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26

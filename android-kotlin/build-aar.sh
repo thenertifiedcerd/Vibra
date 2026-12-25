@@ -26,7 +26,7 @@ POM_NAME="$(read_prop POM_NAME 'Audio-to-Haptics Engine (Android)')"
 POM_DESCRIPTION="$(read_prop POM_DESCRIPTION 'Real-time and offline music-to-haptics DSP engine and ERM/LRA VibrationEffect driver for Android.')"
 
 ANDROID_SDK="${ANDROID_HOME:-/opt/android-sdk}"
-ANDROID_JAR="${ANDROID_JAR:-$ANDROID_SDK/platforms/android-35/android.jar}"
+ANDROID_JAR="${ANDROID_JAR:-$ANDROID_SDK/platforms/android-36/android.jar}"
 GRADLE_LIB="${GRADLE_LIB:-/usr/share/gradle-8.8/lib}"
 KOTLIN_STDLIB="${KOTLIN_STDLIB:-$GRADLE_LIB/kotlin-stdlib-1.9.22.jar}"
 
