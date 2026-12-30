@@ -111,6 +111,14 @@ class MainActivity : Activity() {
                     bassBar.progress = (m.bassRms * 250f).roundToInt().coerceIn(0, 100)
                     snareBar.progress = (m.snareRms * 250f).roundToInt().coerceIn(0, 100)
                     fullBar.progress = (m.fullRms * 250f).roundToInt().coerceIn(0, 100)
+                    val modeTag = if (m.overloadActive) "FOCUS (busy)" else "TRACKING"
+                    liveStatusText.text = String.format(
+                        Locale.US,
+                        "%s  •  AGC %.1fx  •  %.1f ev/s",
+                        modeTag,
+                        m.agcGain,
+                        m.recentEventsPerSec
+                    )
                 }
             } else {
                 bassBar.progress = (bassBar.progress * 0.75f).toInt()
@@ -527,7 +535,7 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
-            text = "audio-haptics-1.0.1.aar  •  Monophonic DSP Engine"
+            text = "audio-haptics-1.0.2.aar  •  Monophonic DSP Engine"
             setTextColor(COL_TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }

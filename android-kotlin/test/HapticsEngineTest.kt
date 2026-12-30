@@ -402,6 +402,107 @@ fun main() {
         assertEquals(listOf(HapticType.KICK), fired3.map { it.type })
     }
 
+    test("DspEngine AGC tracks low-volume kicks while ignoring noise floor below agcNoiseGate") {
+        val engine = DspEngine(sr48k, DspConfig.forMode(MotorMode.ERM).copy(enableMacro = false))
+        // Faint hiss / room floor below agcNoiseGate (0.002f) must not trigger or ramp AGC.
+        val hiss = sineChunk(60f, 0.0005f, sr48k, chunkSize)
+        var t = 0L
+        repeat(40) {
+            val ev = engine.processChunk(hiss, t)
+            assertEquals(null, ev, "Hiss below agcNoiseGate must stay silent")
+            t += 10L
+        }
+        assertClose(1f, engine.currentAgcGain, 0.01f, "AGC must remain frozen below noise gate")
+
+        // Low-volume music (~0.01f bed -> ~0.03f kick, normally below fixed 0.05f ERM kickFloor).
+        val quietBed = sineChunk(60f, 0.010f, sr48k, chunkSize)
+        val quietKick = sineChunk(60f, 0.032f, sr48k, chunkSize)
+        repeat(120) {
+            engine.processChunk(quietBed, t)
+            t += 10L
+        }
+        assertTrue(engine.currentAgcGain > 4f, "AGC should boost low-volume bed, got ${engine.currentAgcGain}")
+        val ev = engine.processChunk(quietKick, t)
+        assertEquals(HapticType.KICK, ev?.type, "Low-volume kick should trigger reliably with AGC")
+    }
+
+    test("DspEngine time-aware EMAs track consistent macroSlow across 11.6 ms and 50 ms cadences") {
+        val cfg = DspConfig.forMode(MotorMode.ERM).copy(enableAgc = false)
+        val fastEngine = DspEngine(sr48k, cfg)
+        val slowEngine = DspEngine(sr48k, cfg)
+        val bed = sineChunk(100f, 0.12f, sr48k, chunkSize)
+        val hit = sineChunk(100f, 0.36f, sr48k, chunkSize)
+
+        // Run 1000 ms of bed at both cadences (~12 ms vs ~50 ms).
+        var tFast = 0L
+        while (tFast <= 1000L) {
+            fastEngine.processChunk(bed, tFast)
+            tFast += 12L
+        }
+        var tSlow = 0L
+        while (tSlow <= 1000L) {
+            slowEngine.processChunk(bed, tSlow)
+            tSlow += 50L
+        }
+        // Now push 300 ms of elevated signal.
+        repeat(25) {
+            fastEngine.processChunk(hit, tFast)
+            tFast += 12L
+        }
+        repeat(6) {
+            slowEngine.processChunk(hit, tSlow)
+            tSlow += 50L
+        }
+        val mFast = fastEngine.lastMetrics!!.macroSlow
+        val mSlow = slowEngine.lastMetrics!!.macroSlow
+        assertClose(mSlow, mFast, 0.015f, "macroSlow must match across different chunk cadences")
+    }
+
+    test("DspEngine Overload Focus Mode sheds SNARE during dense passages and enforces recovery gap") {
+        val cfg = DspConfig.forMode(MotorMode.ERM).copy(
+            enableMacro = false,
+            enableBassline = false,
+            overloadEnterEvents = 3,
+            overloadExitEvents = 1,
+            overloadWindowMs = 1000L,
+            minRecoveryGapMs = 40L
+        )
+        val engine = DspEngine(sr48k, cfg)
+        val quiet = FloatArray(chunkSize)
+        val kick = sineChunk(60f, 0.45f, sr48k, chunkSize)
+        val snare = sineChunk(600f, 0.45f, sr48k, chunkSize)
+
+        var t = 0L
+        var lastEmit = -10_000L
+        // Emit 3 rapid alternating hits to enter Focus Mode.
+        repeat(3) { idx ->
+            repeat(8) {
+                engine.processChunk(quiet, t)
+                t += 20L
+            }
+            val ev = engine.processChunk(if (idx % 2 == 0) kick else snare, t)
+            if (ev != null) {
+                if (lastEmit >= 0) {
+                    assertTrue(
+                        (t - lastEmit) >= cfg.minRecoveryGapMs,
+                        "Expected physical recovery gap between events"
+                    )
+                }
+                lastEmit = t
+            }
+            t += 20L
+        }
+        assertTrue(engine.overloadActive, "Expected Focus Mode after hitting overloadEnterEvents")
+
+        // While overloaded, a fresh SNARE must be shed so the motor stays locked on kicks/drops.
+        repeat(10) {
+            engine.processChunk(quiet, t)
+            t += 10L
+        }
+        val shedSnare = engine.processChunk(snare, t)
+        assertEquals(null, shedSnare, "SNARE must be muted while Focus Mode is active")
+    }
+
     println("\nSummary: $passed passed, $failed failed")
     if (failed > 0) kotlin.system.exitProcess(1)
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.audiohaptics.demo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
     }
 
     compileOptions {
@@ -26,6 +26,6 @@ android {
 }
 
 dependencies {
-    implementation(files("../android-kotlin/build/outputs/aar/audio-haptics-1.0.1.aar"))
+    implementation(files("../android-kotlin/build/outputs/aar/audio-haptics-1.0.2.aar"))
     implementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.22")
 }

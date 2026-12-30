@@ -2,6 +2,7 @@ package com.audiohaptics
 
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -54,7 +55,11 @@ data class DspMetrics(
     val macroFast: Float,
     val macroSlow: Float,
     val currentOwner: HapticType?,
-    val lockUntilMs: Long
+    val lockUntilMs: Long,
+    val agcGain: Float = 1f,
+    val rawFullRms: Float = fullRms,
+    val overloadActive: Boolean = false,
+    val recentEventsPerSec: Float = 0f
 )
 
 /**
@@ -109,7 +114,25 @@ data class DspConfig(
     val silenceFloor: Float = 0.015f,
     val silenceDropRatio: Float = 0.25f,
     val silenceCooldownMs: Long = 250L,
-    val silenceLockoutMs: Long = 80L
+    val silenceLockoutMs: Long = 80L,
+    // Automatic Gain Control (AGC) for low-volume playback
+    val enableAgc: Boolean = true,
+    val agcTargetRms: Float = 0.20f,
+    val agcNoiseGate: Float = 0.002f,
+    val agcMaxGain: Float = 12f,
+    val agcAttackTauMs: Float = 15f,
+    val agcReleaseTauMs: Float = 650f,
+    // Time-aware envelope smoothing constants (independent of chunk cadence)
+    val shortTauMs: Float = 250f,
+    val macroFastAttackTauMs: Float = 110f,
+    val macroFastReleaseTauMs: Float = 22f,
+    val macroSlowTauMs: Float = 1800f,
+    // Overload / Focus Governor (sheds secondary hits when actuator saturates)
+    val enableOverloadGovernor: Boolean = true,
+    val overloadWindowMs: Long = 1000L,
+    val overloadEnterEvents: Int = if (mode == MotorMode.ERM) 5 else 9,
+    val overloadExitEvents: Int = if (mode == MotorMode.ERM) 3 else 6,
+    val minRecoveryGapMs: Long = if (mode == MotorMode.ERM) 35L else 12L
 ) {
     init {
         require(bassCutoffHz > 0f) { "bassCutoffHz must be positive" }
@@ -119,6 +142,19 @@ data class DspConfig(
             "macroSlowWindowSize must be >= macroFastWindowSize > 0"
         }
         require(macroWarmupChunks > 0) { "macroWarmupChunks must be positive" }
+        require(agcTargetRms > 0f && agcMaxGain >= 1f) { "Invalid AGC target/gain bounds" }
+        require(
+            shortTauMs > 0f &&
+                macroFastAttackTauMs > 0f &&
+                macroFastReleaseTauMs > 0f &&
+                macroSlowTauMs >= macroFastAttackTauMs
+        ) {
+            "Invalid EMA time constants"
+        }
+        require(overloadWindowMs > 0L && overloadExitEvents <= overloadEnterEvents) {
+            "Invalid overload governor bounds"
+        }
+        require(minRecoveryGapMs >= 0L) { "minRecoveryGapMs must be non-negative" }
     }
 
     companion object {
@@ -261,36 +297,33 @@ class BiquadFilter(
 }
 
 /**
- * Allocation-free O(1) sliding-window moving average backed by a circular buffer.
+ * Allocation-free exponential moving average parameterized by real-time constant [tauMs].
+ * Behaves consistently whether chunks arrive every ~11.6 ms (AudioPlaybackCapture)
+ * or ~50 ms (Visualizer API).
  */
-private class RollingAverage(private val capacity: Int) {
-    private val buffer = FloatArray(capacity)
-    private var index = 0
-    private var sum = 0.0
+private class TimeAwareEma(
+    private val attackTauMs: Float,
+    private val releaseTauMs: Float = attackTauMs
+) {
+    var value: Float = 0f
+        private set
     var count: Int = 0
         private set
 
-    val average: Float
-        get() = if (count == 0) 0f else (sum / count).toFloat()
-
-    fun add(value: Float) {
-        if (count < capacity) {
-            buffer[index] = value
-            sum += value
-            count++
+    fun add(sample: Float, dtMs: Float) {
+        if (count == 0) {
+            value = sample
         } else {
-            sum -= buffer[index]
-            buffer[index] = value
-            sum += value
+            val tau = if (sample >= value) attackTauMs else releaseTauMs
+            val alpha = (1.0 - exp(-dtMs.toDouble() / tau.toDouble())).coerceIn(0.0, 1.0)
+            value = (value + alpha * (sample - value)).toFloat()
         }
-        index = (index + 1) % capacity
+        count++
     }
 
     fun reset() {
-        buffer.fill(0f)
-        index = 0
+        value = 0f
         count = 0
-        sum = 0.0
     }
 }
 
@@ -319,10 +352,13 @@ class DspEngine(
         config.snareHighHz
     )
 
-    private val bassHistory = RollingAverage(config.shortHistorySize)
-    private val snareHistory = RollingAverage(config.shortHistorySize)
-    private val macroFastHistory = RollingAverage(config.macroFastWindowSize)
-    private val macroSlowHistory = RollingAverage(config.macroSlowWindowSize)
+    private val bassHistory = TimeAwareEma(config.shortTauMs)
+    private val snareHistory = TimeAwareEma(config.shortTauMs)
+    private val macroFastHistory = TimeAwareEma(
+        attackTauMs = config.macroFastAttackTauMs,
+        releaseTauMs = config.macroFastReleaseTauMs
+    )
+    private val macroSlowHistory = TimeAwareEma(config.macroSlowTauMs)
 
     private var lastProcessedMs = Long.MIN_VALUE
     private var lastKickMs = -10_000L
@@ -330,8 +366,24 @@ class DspEngine(
     private var lastSnareMs = -10_000L
     private var lastDropMs = -10_000L
     private var lastSilenceMs = -10_000L
+    private var motorFreeAtMs = -10_000L
 
     private var silenceArmed = false
+
+    private val emittedTimestamps = ArrayDeque<Long>()
+
+    /**
+     * Current bounded Automatic Gain Control multiplier (`1f..agcMaxGain`).
+     */
+    var currentAgcGain: Float = 1f
+        private set
+
+    /**
+     * True when the engine is in Focus Mode due to high event density, shedding secondary
+     * textures (`SNARE`, `BASSLINE`) to keep the actuator locked on the primary beat.
+     */
+    var overloadActive: Boolean = false
+        private set
 
     /**
      * Currently owning haptic event type inside the active arbitration lockout window.
@@ -357,7 +409,7 @@ class DspEngine(
      * @param samples Input PCM buffer.
      * @param nowMs Monotonic timestamp in milliseconds. If less than the previous timestamp, state is reset.
      * @param length Number of valid samples to read from [samples] (supports reused buffers).
-     * @return The winning [HapticEvent], or `null` if gated by thresholds, cooldowns, or arbitration lockout.
+     * @return The winning [HapticEvent], or `null` if gated by thresholds, cooldowns, recovery gap, or arbitration lockout.
      */
     fun processChunk(
         samples: FloatArray,
@@ -370,6 +422,16 @@ class DspEngine(
         if (lastProcessedMs != Long.MIN_VALUE && nowMs < lastProcessedMs) {
             reset()
         }
+        val rawDtMs = if (lastProcessedMs == Long.MIN_VALUE) {
+            16f
+        } else {
+            (nowMs - lastProcessedMs).toFloat()
+        }
+        // Long stall/pause: reset fast envelope so returning audio doesn't glitch macro triggers.
+        if (lastProcessedMs != Long.MIN_VALUE && rawDtMs > 500f) {
+            macroFastHistory.reset()
+        }
+        val dtMs = rawDtMs.coerceIn(1f, 250f)
         lastProcessedMs = nowMs
 
         var bassSumSq = 0.0
@@ -399,64 +461,85 @@ class DspEngine(
         }
 
         val invLen = 1.0 / length
-        val bassRms = sqrt(bassSumSq * invLen).toFloat()
-        val snareRms = if (config.enableSnare) sqrt(snareSumSq * invLen).toFloat() else 0f
-        val fullRms = sqrt(fullSumSq * invLen).toFloat()
+        val rawBassRms = sqrt(bassSumSq * invLen).toFloat()
+        val rawSnareRms = if (config.enableSnare) sqrt(snareSumSq * invLen).toFloat() else 0f
+        val rawFullRms = sqrt(fullSumSq * invLen).toFloat()
 
-        // Snapshot prior averages before pushing this chunk so spikes don't dilute their own ratio.
-        val prevBassAvg = bassHistory.average
+        // Apply bounded AGC uniformly across bands so low-volume music clears actuator floors
+        // while digital silence / faint noise below agcNoiseGate stays untouched.
+        val agcGain = updateAgc(rawFullRms, dtMs)
+        val bassRms = rawBassRms * agcGain
+        val snareRms = rawSnareRms * agcGain
+        val fullRms = rawFullRms * agcGain
+
+        // Track raw RMS in envelopes so AGC gain changes never create artificial transient ratios
+        // on steady quiet audio; snapshot prior values before pushing this chunk.
+        val prevRawBassAvg = bassHistory.value
         val prevBassCount = bassHistory.count
-        val prevSnareAvg = snareHistory.average
+        val prevRawSnareAvg = snareHistory.value
         val prevSnareCount = snareHistory.count
-        val prevMacroSlowAvg = macroSlowHistory.average
+        val prevRawMacroSlowAvg = macroSlowHistory.value
         val prevMacroSlowCount = macroSlowHistory.count
 
-        bassHistory.add(bassRms)
+        bassHistory.add(rawBassRms, dtMs)
         if (config.enableSnare) {
-            snareHistory.add(snareRms)
+            snareHistory.add(rawSnareRms, dtMs)
         }
-        macroFastHistory.add(fullRms)
-        macroSlowHistory.add(fullRms)
+        macroFastHistory.add(rawFullRms, dtMs)
+        macroSlowHistory.add(rawFullRms, dtMs)
 
-        val macroFastAvg = macroFastHistory.average
+        val rawMacroFastAvg = macroFastHistory.value
+        val macroFastAvg = rawMacroFastAvg * agcGain
+        val macroSlowAvg = macroSlowHistory.value * agcGain
 
         // Rearm silence detection whenever audio clearly plays above the silence floor.
         if (fullRms > config.silencePrevFloor) {
             silenceArmed = true
         }
 
+        // Prune expired timestamps and update Focus / Overload mode with hysteresis.
+        updateOverloadState(nowMs)
+
         // Select the single highest-priority candidate emitted by this chunk.
         val candidate = evaluateCandidates(
             nowMs = nowMs,
+            rawBassRms = rawBassRms,
             bassRms = bassRms,
-            prevBassAvg = prevBassAvg,
+            prevRawBassAvg = prevRawBassAvg,
             prevBassCount = prevBassCount,
+            rawSnareRms = rawSnareRms,
             snareRms = snareRms,
-            prevSnareAvg = prevSnareAvg,
+            prevRawSnareAvg = prevRawSnareAvg,
             prevSnareCount = prevSnareCount,
-            fullRms = fullRms,
+            rawMacroFastAvg = rawMacroFastAvg,
             macroFastAvg = macroFastAvg,
-            prevMacroSlowAvg = prevMacroSlowAvg,
+            prevRawMacroSlowAvg = prevRawMacroSlowAvg,
+            prevMacroSlowAvg = prevRawMacroSlowAvg * agcGain,
             prevMacroSlowCount = prevMacroSlowCount
         )
 
         val accepted = candidate?.let { arbitrate(it, nowMs) }
+        val eventsPerSec = (emittedTimestamps.size * 1000f) / config.overloadWindowMs.toFloat()
 
         lastMetrics = DspMetrics(
             bassRms = bassRms,
             snareRms = snareRms,
             fullRms = fullRms,
             macroFast = macroFastAvg,
-            macroSlow = macroSlowHistory.average,
+            macroSlow = macroSlowAvg,
             currentOwner = currentOwner,
-            lockUntilMs = lockUntilMs
+            lockUntilMs = lockUntilMs,
+            agcGain = agcGain,
+            rawFullRms = rawFullRms,
+            overloadActive = overloadActive,
+            recentEventsPerSec = eventsPerSec
         )
 
         return accepted
     }
 
     /**
-     * Clears filter memory, rolling averages, cooldown timers, and arbitration lock state.
+     * Clears filter memory, rolling averages, AGC state, cooldown timers, and arbitration lock state.
      * Call on track change or seek.
      */
     fun reset() {
@@ -472,22 +555,66 @@ class DspEngine(
         lastSnareMs = -10_000L
         lastDropMs = -10_000L
         lastSilenceMs = -10_000L
+        motorFreeAtMs = -10_000L
         silenceArmed = false
+        emittedTimestamps.clear()
+        currentAgcGain = 1f
+        overloadActive = false
         currentOwner = null
         lockUntilMs = -10_000L
         lastMetrics = null
     }
 
+    private fun updateAgc(rawFullRms: Float, dtMs: Float): Float {
+        if (!config.enableAgc) {
+            currentAgcGain = 1f
+            return 1f
+        }
+        // Freeze gain below noise gate so silence and hiss are never amplified into false beats.
+        if (rawFullRms < config.agcNoiseGate) {
+            return currentAgcGain
+        }
+        val desiredGain = (config.agcTargetRms / rawFullRms).coerceIn(1f, config.agcMaxGain)
+        val tauMs = if (desiredGain < currentAgcGain) config.agcAttackTauMs else config.agcReleaseTauMs
+        val alpha = (1.0 - exp(-dtMs.toDouble() / tauMs.toDouble())).coerceIn(0.0, 1.0)
+        var nextGain = (currentAgcGain + alpha * (desiredGain - currentAgcGain)).toFloat()
+        if (rawFullRms > config.agcTargetRms) {
+            nextGain = minOf(nextGain, (config.agcTargetRms * 1.25f) / rawFullRms)
+        }
+        currentAgcGain = nextGain.coerceIn(1f, config.agcMaxGain)
+        return currentAgcGain
+    }
+
+    private fun updateOverloadState(nowMs: Long) {
+        if (!config.enableOverloadGovernor) {
+            emittedTimestamps.clear()
+            overloadActive = false
+            return
+        }
+        val cutoff = nowMs - config.overloadWindowMs
+        while (emittedTimestamps.isNotEmpty() && emittedTimestamps.first() < cutoff) {
+            emittedTimestamps.removeFirst()
+        }
+        if (!overloadActive && emittedTimestamps.size >= config.overloadEnterEvents) {
+            overloadActive = true
+        } else if (overloadActive && emittedTimestamps.size <= config.overloadExitEvents) {
+            overloadActive = false
+        }
+    }
+
     private fun evaluateCandidates(
         nowMs: Long,
+        rawBassRms: Float,
         bassRms: Float,
-        prevBassAvg: Float,
+        prevRawBassAvg: Float,
         prevBassCount: Int,
+        rawSnareRms: Float,
         snareRms: Float,
-        prevSnareAvg: Float,
+        prevRawSnareAvg: Float,
         prevSnareCount: Int,
-        fullRms: Float,
+        rawMacroFastAvg: Float,
         macroFastAvg: Float,
+        prevRawMacroSlowAvg: Float,
         prevMacroSlowAvg: Float,
         prevMacroSlowCount: Int
     ): HapticEvent? {
@@ -497,7 +624,7 @@ class DspEngine(
             prevMacroSlowCount >= config.macroWarmupChunks &&
             prevMacroSlowAvg > config.silencePrevFloor &&
             macroFastAvg < config.silenceFloor &&
-            macroFastAvg < prevMacroSlowAvg * config.silenceDropRatio &&
+            rawMacroFastAvg < prevRawMacroSlowAvg * config.silenceDropRatio &&
             (nowMs - lastSilenceMs) >= config.silenceCooldownMs
         ) {
             return HapticEvent(
@@ -508,15 +635,15 @@ class DspEngine(
             )
         }
 
-        // Priority 3: DROP — full-band macro surge.
+        // Priority 3: DROP — full-band sustained macro surge.
         if (config.enableMacro &&
             prevMacroSlowCount >= config.macroWarmupChunks &&
             prevMacroSlowAvg > config.dropBaselineFloor &&
-            fullRms > config.dropFloor &&
-            macroFastAvg > prevMacroSlowAvg * config.dropRatio &&
+            macroFastAvg > config.dropFloor &&
+            rawMacroFastAvg > prevRawMacroSlowAvg * config.dropRatio &&
             (nowMs - lastDropMs) >= config.dropCooldownMs
         ) {
-            val intensity = (fullRms / config.dropGainRef).coerceIn(0f, 1f)
+            val intensity = (macroFastAvg / config.dropGainRef).coerceIn(0f, 1f)
             val amp = (intensity * 255f).roundToInt().coerceIn(config.dropMinAmplitude, 255)
             return HapticEvent(
                 type = HapticType.DROP,
@@ -526,10 +653,15 @@ class DspEngine(
             )
         }
 
+        // Respect physical motor recovery gap for non-preempting rhythmic hits.
+        if (config.enableOverloadGovernor && nowMs < motorFreeAtMs) {
+            return null
+        }
+
         // Priority 2: KICK — low-pass (<= 110 Hz) transient anchor.
         if (prevBassCount > 0 &&
             bassRms > config.kickFloor &&
-            bassRms > prevBassAvg * config.kickRatio &&
+            rawBassRms > prevRawBassAvg * config.kickRatio &&
             (nowMs - lastKickMs) >= config.kickCooldownMs
         ) {
             val intensity = (bassRms / config.kickGainRef).coerceIn(0f, 1f)
@@ -540,6 +672,11 @@ class DspEngine(
                 durationMs = config.kickDurationMs,
                 timestampMs = nowMs
             )
+        }
+
+        // Focus Mode: during busy passages, shed secondary textures so the motor holds the beat.
+        if (overloadActive) {
+            return null
         }
 
         // Priority 1: BASSLINE — low-pass sustained rumble (muted during active lockouts).
@@ -563,8 +700,8 @@ class DspEngine(
         if (config.enableSnare &&
             prevSnareCount > 0 &&
             snareRms > config.snareFloor &&
-            snareRms > prevSnareAvg * config.snareRatio &&
-            snareRms > bassRms * config.snareToBassMinRatio &&
+            rawSnareRms > prevRawSnareAvg * config.snareRatio &&
+            rawSnareRms > rawBassRms * config.snareToBassMinRatio &&
             (nowMs - lastSnareMs) >= config.snareCooldownMs
         ) {
             val intensity = (snareRms / config.snareGainRef).coerceIn(0f, 1f)
@@ -589,6 +726,18 @@ class DspEngine(
 
         currentOwner = candidate.type
         lockUntilMs = nowMs + lockoutMsFor(candidate.type)
+
+        if (candidate.type == HapticType.CUT_SILENCE) {
+            motorFreeAtMs = -10_000L
+        } else {
+            motorFreeAtMs = nowMs + candidate.durationMs + config.minRecoveryGapMs
+            if (config.enableOverloadGovernor) {
+                emittedTimestamps.addLast(nowMs)
+                if (!overloadActive && emittedTimestamps.size >= config.overloadEnterEvents) {
+                    overloadActive = true
+                }
+            }
+        }
 
         when (candidate.type) {
             HapticType.CUT_SILENCE -> {

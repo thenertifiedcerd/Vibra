@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Offline reproducible APK builder for the Audio-to-Haptics demo app.
-# Directly consumes ../android-kotlin/build/outputs/aar/audio-haptics-1.0.1.aar.
+# Directly consumes ../android-kotlin/build/outputs/aar/audio-haptics-1.0.2.aar.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -13,7 +13,7 @@ ANDROID_JAR="${ANDROID_JAR:-$ANDROID_SDK/platforms/android-36/android.jar}"
 GRADLE_LIB="${GRADLE_LIB:-/usr/share/gradle-8.8/lib}"
 KOTLIN_STDLIB="${KOTLIN_STDLIB:-$GRADLE_LIB/kotlin-stdlib-1.9.22.jar}"
 
-AAR_PATH="${AAR_PATH:-$SCRIPT_DIR/../android-kotlin/build/outputs/aar/audio-haptics-1.0.1.aar}"
+AAR_PATH="${AAR_PATH:-$SCRIPT_DIR/../android-kotlin/build/outputs/aar/audio-haptics-1.0.2.aar}"
 if [[ ! -f "$AAR_PATH" ]]; then
   echo "ERROR: AAR not found at $AAR_PATH. Run ../android-kotlin/build-aar.sh first." >&2
   exit 1
@@ -22,7 +22,7 @@ fi
 WORK="$SCRIPT_DIR/build/apk-staging"
 OUT_DIR="$SCRIPT_DIR/build/outputs/apk"
 KEYSTORE="$SCRIPT_DIR/debug.keystore"
-APK_NAME="audio-haptics-demo-1.0.1.apk"
+APK_NAME="audio-haptics-demo-1.0.2.apk"
 
 rm -rf "$WORK" "$OUT_DIR"
 mkdir -p "$WORK/aar" "$WORK/res-flat" "$WORK/gen" "$WORK/classes" "$WORK/dex" "$OUT_DIR"

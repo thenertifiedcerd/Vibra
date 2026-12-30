@@ -6,7 +6,7 @@ plugins {
 
 val groupIdProp: String = providers.gradleProperty("GROUP_ID").getOrElse("com.audiohaptics")
 val artifactIdProp: String = providers.gradleProperty("ARTIFACT_ID").getOrElse("audio-haptics")
-val versionNameProp: String = providers.gradleProperty("VERSION_NAME").getOrElse("1.0.1")
+val versionNameProp: String = providers.gradleProperty("VERSION_NAME").getOrElse("1.0.2")
 
 group = groupIdProp
 version = versionNameProp
